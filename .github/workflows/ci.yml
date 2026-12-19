@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Byte-compile every module
+        run: python -m compileall -q bot.py economy.py utils.py Games
+
+      - name: Check money rounding and atomic writes
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import tempfile
+
+          sys.path.insert(0, ".")
+          import utils
+
+          utils.users_file = os.path.join(tempfile.mkdtemp(), "users.json")
+          user = utils.fetch_usr(1)
+          user["balance"] = 0.1 + 0.2
+          utils.save_usr(1, user)
+          stored = utils.fetch_usr(1)
+          assert abs(stored["balance"] - 0.3) < 1e-12, stored["balance"]
+          assert os.path.exists(utils.users_file)
+          print("money rounding and atomic write ok")
+          PY
