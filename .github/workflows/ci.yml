@@ -18,6 +18,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install the light dependencies the check needs
+        run: pip install --quiet aiohttp
+
       - name: Byte-compile every module
         run: python -m compileall -q bot.py economy.py utils.py Games
 
