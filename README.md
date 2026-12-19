@@ -1,5 +1,7 @@
 # Redot BET
 
+[![CI](https://github.com/zyrexdz/Redot-Gambling-Bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyrexdz/Redot-Gambling-Bot/actions/workflows/ci.yml)
+
 A Discord casino and economy bot made with python and discord.py. Comes with 10 playable games, automatic Litecoin (LTC) deposits, and player balance saving.
 
 <p align="center">
