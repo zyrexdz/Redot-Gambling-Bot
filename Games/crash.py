@@ -71,6 +71,7 @@ class Crash(commands.Cog):
         return user, None
 
     @commands.command(name="crash")
+    @serialized_command
     async def go_crash(self, ctx, amount: str = None):
         amount = get_bet(ctx.author.id, amount)
         user, err = self.chk_it(ctx, amount)

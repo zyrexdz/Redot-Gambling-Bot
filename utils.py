@@ -2,6 +2,9 @@ import json
 import os
 import time
 import asyncio
+import tempfile
+import threading
+from decimal import Decimal, ROUND_HALF_UP
 import aiohttp
 import discord
 from datetime import datetime, timezone, timedelta
@@ -59,15 +62,99 @@ async def fetch_ltc() -> float:
 def ltc_val() -> float:
     return _ltc_price_cache["price"]
 
+_FILE_LOCK = threading.RLock()
+_MONEY_PLACES = Decimal("0.00000001")
+
+def _money(value) -> Decimal:
+    if isinstance(value, Decimal):
+        return value.quantize(_MONEY_PLACES, rounding=ROUND_HALF_UP)
+    return Decimal(str(value)).quantize(_MONEY_PLACES, rounding=ROUND_HALF_UP)
+
+def money_to_float(value) -> float:
+    return float(_money(value))
+
+_USER_LOCKS = {}
+_USER_LOCKS_GUARD = threading.Lock()
+
+def _lock_for(user_id: int) -> asyncio.Lock:
+    key = str(user_id)
+    with _USER_LOCKS_GUARD:
+        lock = _USER_LOCKS.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            _USER_LOCKS[key] = lock
+        return lock
+
+class _UserGuard:
+    def __init__(self, user_id: int):
+        self._user_id = user_id
+        self._lock = _lock_for(user_id)
+
+    async def __aenter__(self):
+        await self._lock.acquire()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        self._lock.release()
+        return False
+
+def user_guard(user_id: int) -> _UserGuard:
+    return _UserGuard(user_id)
+
+def serialized_command(coro_func):
+    import functools
+    import inspect
+
+    @functools.wraps(coro_func)
+    async def wrapper(*args, **kwargs):
+        ctx = args[1] if len(args) > 1 else None
+        author = getattr(ctx, "author", None)
+        if author is None:
+            return await coro_func(*args, **kwargs)
+        async with user_guard(author.id):
+            return await coro_func(*args, **kwargs)
+
+    return wrapper
+
 def read_j(path):
-    if os.path.exists(path):
-        with open(path, "r") as f:
-            return json.load(f)
-    return {}
+    with _FILE_LOCK:
+        if os.path.exists(path):
+            with open(path, "r") as f:
+                return json.load(f)
+        return {}
 
 def write_j(path, data):
-    with open(path, "w") as f:
-        json.dump(data, f, indent=2)
+    with _FILE_LOCK:
+        directory = os.path.dirname(os.path.abspath(path)) or "."
+        fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
+def atomic_update_user(user_id: int, mutator):
+    with _FILE_LOCK:
+        users = read_j(users_file)
+        uid = str(user_id)
+        record = users.get(uid)
+        if record is None:
+            record = fetch_usr(user_id)
+            users = read_j(users_file)
+        mutator(record)
+        for field in ("balance", "total_deposited", "total_withdrawn", "total_won", "total_lost"):
+            if field in record:
+                record[field] = money_to_float(record[field])
+        users[uid] = record
+        write_j(users_file, users)
+        return record
 
 def fetch_usr(user_id: int) -> dict:
     users = read_j(users_file)
@@ -98,9 +185,13 @@ def fetch_usr(user_id: int) -> dict:
     return u
 
 def save_usr(user_id: int, data: dict):
-    users = read_j(users_file)
-    users[str(user_id)] = data
-    write_j(users_file, users)
+    with _FILE_LOCK:
+        for field in ("balance", "total_deposited", "total_withdrawn", "total_won", "total_lost"):
+            if field in data:
+                data[field] = money_to_float(data[field])
+        users = read_j(users_file)
+        users[str(user_id)] = data
+        write_j(users_file, users)
 
 def log_tx(user_id: int, tx_type: str, amount: float, details: str = ""):
     user = fetch_usr(user_id)
@@ -148,6 +239,25 @@ def build_em(title, description, color=em_color, footer=None):
         em.set_footer(text=f"🔴 {bot_name}")
     return em
 
+_CONSUMED_TX_IDS = set()
+
+def _tx_timestamp(tx: dict) -> float:
+    for key in ("received", "confirmed", "first_seen"):
+        raw = tx.get(key)
+        if not raw:
+            continue
+        try:
+            if isinstance(raw, (int, float)):
+                return float(raw)
+            cleaned = str(raw).replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(cleaned)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
+        except (ValueError, TypeError):
+            continue
+    return 0.0
+
 async def check_txs(amount_ltc: float, since_timestamp: float):
     url = f"https://api.blockcypher.com/v1/ltc/main/addrs/{ltc_addr}/full?limit=10"
     try:
@@ -158,12 +268,20 @@ async def check_txs(amount_ltc: float, since_timestamp: float):
                 data = await resp.json()
                 txs = data.get("txs", [])
                 for tx in txs:
+                    tx_hash = tx.get("hash") or ""
+                    if tx_hash and tx_hash in _CONSUMED_TX_IDS:
+                        continue
+                    tx_time = _tx_timestamp(tx)
+                    if tx_time and tx_time < since_timestamp:
+                        continue
                     for output in tx.get("outputs", []):
                         addrs = output.get("addresses", [])
                         if ltc_addr in addrs:
                             value_satoshi = output.get("value", 0)
                             value_ltc = value_satoshi / 1e8
                             if abs(value_ltc - amount_ltc) / amount_ltc < 0.02:
+                                if tx_hash:
+                                    _CONSUMED_TX_IDS.add(tx_hash)
                                 return True, value_ltc
                 return False, 0
     except Exception as e:

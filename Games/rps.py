@@ -19,6 +19,7 @@ class RPS(commands.Cog):
         return user, None
 
     @commands.command(name="rps")
+    @serialized_command
     async def play_rps(self, ctx, amount: str = None, move: str = None):
         amount = get_bet(ctx.author.id, amount)
         user, err = self.chk_chk(ctx, amount)

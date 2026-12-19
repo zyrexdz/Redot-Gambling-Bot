@@ -214,6 +214,7 @@ class Mines(commands.Cog):
         return user, None
 
     @commands.command(name="mines")
+    @serialized_command
     async def play_mines(self, ctx, amount: str = None, mines_count: int = None):
         amount = get_bet(ctx.author.id, amount)
         user, err = self.chk_it(ctx, amount)

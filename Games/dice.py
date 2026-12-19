@@ -19,6 +19,7 @@ class Dice(commands.Cog):
         return user, None
 
     @commands.command(name="dice")
+    @serialized_command
     async def go_dice(self, ctx, amount: str = None, number: int = None):
         amount = get_bet(ctx.author.id, amount)
         user, err = self.bet_ok(ctx, amount)

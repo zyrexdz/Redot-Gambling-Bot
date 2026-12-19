@@ -19,6 +19,7 @@ class Coinflip(commands.Cog):
         return user, None
 
     @commands.command(name="coinflip", aliases=["cf"])
+    @serialized_command
     async def do_flip(self, ctx, amount: str = None, side: str = None):
         amount = get_bet(ctx.author.id, amount)
         user, err = self.bet_ok(ctx, amount)

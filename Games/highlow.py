@@ -102,6 +102,7 @@ class HighLow(commands.Cog):
         return user, None
 
     @commands.command(name="highlow", aliases=["hl"])
+    @serialized_command
     async def play_hl(self, ctx, amount: str = None):
         amount = get_bet(ctx.author.id, amount)
         user, err = self.money_chk(ctx, amount)

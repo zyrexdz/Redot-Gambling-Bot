@@ -185,6 +185,7 @@ class Blackjack(commands.Cog):
         return user, None
 
     @commands.command(name="blackjack", aliases=["bj"])
+    @serialized_command
     async def play_bj(self, ctx, amount: str = None):
         amount = get_bet(ctx.author.id, amount)
         user, err = self.chk_bal(ctx, amount)

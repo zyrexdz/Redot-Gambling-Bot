@@ -22,6 +22,7 @@ class Roulette(commands.Cog):
         return user, None
 
     @commands.command(name="roulette", aliases=["rl"])
+    @serialized_command
     async def play_rl(self, ctx, amount: str = None, bet_type: str = None, value: str = None):
         amount = get_bet(ctx.author.id, amount)
         user, err = self.chk_it(ctx, amount)
